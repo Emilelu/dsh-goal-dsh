@@ -47,6 +47,8 @@ export const Config = Schema.object({
   // 斜杠兜底：客户端（例如 Android App 的原生输入框）不把 /goal 交给命令服务时，
   // 让引擎在 pre-step 里自己认这行文本。默认开；关掉就只认真正的命令通道。
   slashFallback: Schema.boolean().default(true),
+  // 会话被异常中断（turn/end reason=interrupted）后，重新打开时自动补一句「继续」
+  autoResume: Schema.boolean().default(true),
   // 验收探针：默认跟随 DSH_GOAL_TRACE 环境变量（=1 打开）。
   // 不需要时把 `trace: false` 写进 patch 即可彻底静音；硬编码可调参数是红线，所以它必须可配。
   trace: Schema.boolean().default(process.env.DSH_GOAL_TRACE === '1'),
@@ -297,6 +299,9 @@ export function apply(ctx, rawConfig) {
   // 6. 斜杠兜底：客户端不认 /goal 时，引擎自己认。
   if (config.slashFallback) installSlashFallback(ctx, config, goals)
 
+  // 7. 中断会话自动续接。
+  if (config.autoResume) installAutoResume(ctx, config)
+
   // 7. 验收探针：真正证明「插件激活成功」比任何静态检查都直接。
   //    注意 apply() 阶段读 goals() 必然可能是 missing（子 fiber 还没激活），
   //    所以这里只在真的已经就绪时报一次；没就绪就等第一条 goal/changed 再报。
@@ -345,6 +350,7 @@ function resolveConfig(raw) {
     roundPrompt: config.roundPrompt,
     registerCommand: config.registerCommand ?? true,
     slashFallback: config.slashFallback ?? true,
+    autoResume: config.autoResume ?? true,
     trace: config.trace ?? false,
   }
 }
@@ -595,6 +601,47 @@ function executeGoalCommand(ctx, config, invocation, goals) {
   }
 }
 
+// ── 中断会话自动续接 ────────────────────────────────────────────────────────
+
+const RESUME_PROMPT = '<auto_resume>\nThe previous turn in this session was interrupted (the app or engine was killed mid-run). Continue that unfinished work from where it stopped: first read the current state of the workspace and any pending results, then make concrete progress. Do not ask the user to confirm; only stop when the work is done or you hit something only the user can decide.\n</auto_resume>'
+
+/**
+ * 会话被异常中断后自动续接。
+ *
+ * 触发条件（全部满足）：agent 第一次进入 idle、最后一次 turn/end 的 reason 是
+ * interrupted、且那之后没有新的 user/message。每个 agent 只触发一次。
+ * 用 source.kind = 'plugin'，不冒充真人输入。
+ */
+function installAutoResume(ctx, config) {
+  const resumed = new WeakSet()
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle' || agent === undefined) return
+    if (resumed.has(agent)) return
+    resumed.add(agent)
+    try {
+      const events = agent.session.snapshotEvents()
+      let interrupted = null
+      let userAfter = false
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i]
+        if (event.type === 'turn/end') {
+          interrupted = event.data?.reason?.kind === 'interrupted' ? event : null
+          break
+        }
+        if (event.type === 'user/message') userAfter = true
+      }
+      if (interrupted === null || userAfter) return
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text: RESUME_PROMPT }],
+        source: { kind: 'plugin', plugin: name },
+      }))
+      ctx.logger?.info?.(`auto-resume: interrupted turn at seq ${interrupted.seq} (agent ${agent.id})`)
+    } catch (error) {
+      ctx.logger?.warn?.(`auto-resume failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
+}
+
 // ── 续跑驱动 ────────────────────────────────────────────────────────────────
 
 // ── 斜杠兜底 ────────────────────────────────────────────────────────────────
@@ -643,7 +690,7 @@ function installSlashFallback(ctx, config, goals) {
       }],
       // 回执不是真人输入：用独立 source，避免 hasDirectHumanInput / queuedHumanMessages
       // 把这条注入消息误判成「用户还在说话」，从而错误地挡住自动续跑或越权放行 edit。
-      source: { kind: 'plugin', plugin: name },
+      source: { kind: 'plugin:' + name },
     })
     return {
       ...decision,
@@ -682,6 +729,8 @@ function queuedHumanMessages(agent) {
   }
   return found
 }
+
+// ── 续跑驱动 ────────────────────────────────────────────────────────────────
 
 function installDriver(ctx, config, goals) {
   ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
