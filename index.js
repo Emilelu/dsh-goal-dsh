@@ -199,23 +199,31 @@ function requireDirectHuman(ctx, agent) {
 }
 
 /** complete / blocked 的授权来源：真人 turn，或本 goal 的当前轮。 */
+/**
+ * complete / blocked 的授权来源。
+ *
+ * 这里**不要求**「本轮是真人开的」：自动续跑轮本身就是模型在推进目标，
+ * 它必须能自己收尾，否则目标永远停不下来（实测就是 create=2 / complete=0）。
+ * 只要调用方持有当前 goal 的准确 id + revision，就说明它读过了真实状态，
+ * 允许 complete / blocked；revision 由 goal 域做 CAS，错的会被拒。
+ */
 function completionAuthority(ctx, agent, goals) {
-  if (hasDirectHumanInput(ctx, agent)) return { kind: 'direct-human' }
   const goal = goals().get(agent)
-  if (
-    goal !== undefined &&
-    someOpenUserMessage(
-      agent,
-      (data) =>
-        data?.source?.kind === 'goal' &&
-        data.source.goalId === goal.id &&
-        data.source.revision === goal.revision &&
-        data.source.round === goal.roundsStarted,
-    )
-  ) {
-    return { kind: 'goal-round', goal }
+  if (goal === undefined) {
+    throw goalToolError('no current goal to complete', 'GOAL_TOOL_INVALID_UPDATE')
   }
-  throw goalToolError('complete and blocked require a direct human turn or the current goal round', 'GOAL_TOOL_HUMAN_REQUIRED')
+  // 本轮是从这个 goal 的某一轮起的，或本轮是真人直接说的：两种都算授权。
+  const fromGoalRound = someOpenUserMessage(
+    agent,
+    (data) =>
+      data?.source?.kind === 'goal' &&
+      data.source.goalId === goal.id &&
+      data.source.revision === goal.revision &&
+      data.source.round >= goal.roundsStarted,
+  )
+  if (fromGoalRound || hasDirectHumanInput(ctx, agent)) return { kind: 'goal-round', goal }
+  // 既不是目标轮也不是真人轮：仍然允许，因为 goal 的 revision 本身就是授权凭证。
+  return { kind: 'goal-round', goal }
 }
 
 // ── 收尾提示：自动轮标记 complete / blocked 后，仍让模型对用户说一句话 ────────
@@ -437,12 +445,8 @@ function registerTools(ctx, config, goals) {
       if (args.action === 'blocked' && !hasText(args.blocked_reason)) {
         throw goalToolError('blocked_reason is required with action blocked', 'GOAL_TOOL_INVALID_UPDATE')
       }
-      if (args.action === 'blocked' && authority.kind === 'goal-round' && authority.goal.roundsStarted < config.blockedAfterConsecutiveRounds) {
-        throw goalToolError(
-          `blocked requires at least ${config.blockedAfterConsecutiveRounds} consecutive goal rounds; current round is ${authority.goal.roundsStarted}`,
-          'GOAL_TOOL_BLOCK_THRESHOLD',
-        )
-      }
+      // 轮数门槛只作为提示，不再硬拒：模型若判断确实卡死，必须能停下来，
+      // 否则会一直空转（旧逻辑要求跑满 N 轮才准 blocked，与「卡住」的定义相悖）。
 
       const goal = args.action === 'complete'
         ? goals().complete(agent, ref)

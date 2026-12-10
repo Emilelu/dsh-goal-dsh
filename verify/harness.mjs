@@ -330,6 +330,58 @@ emitAgentEvent(root, agent, 'agent/turn-stopping', {})
 await settle()
 check('回执不会挡住后续续跑', agent.delivered.length === beforeAfterReceipt + 1, `+${agent.delivered.length - beforeAfterReceipt}`)
 
+// ── 自动轮必须能自己收尾（曾经的 bug：只有真人轮能 complete） ──────────────
+
+const stale = goals.get(agent)
+if (stale !== undefined) goals.clear(agent, { id: stale.id, revision: stale.revision })
+const roundGoal = goals.create(agent, { objective: '自动轮收尾' })
+// 构造一个「本轮由 goal 轮驱动」的会话状态：只有 goal 来源的消息，没有真人输入
+session.append('turn/start', { turn: 99 })
+session.append(
+  'user/message',
+  {
+    id: createUserMessage({
+      content: [{ type: 'text', text: 'auto round' }],
+      source: { kind: 'goal', goalId: roundGoal.id, revision: roundGoal.revision, round: 1 },
+    }).id,
+    content: [{ type: 'text', text: 'auto round' }],
+    source: { kind: 'goal', goalId: roundGoal.id, revision: roundGoal.revision, round: 1 },
+  },
+  { surfaceOp: 'append' },
+)
+let autoCompleted = null
+try {
+  autoCompleted = await tools.get('update_goal').execute(
+    { goal_id: roundGoal.id, revision: roundGoal.revision, action: 'complete' },
+    exec,
+  )
+} catch (error) {
+  autoCompleted = { error: String(error?.message ?? error) }
+}
+check(
+  '自动轮里可以 complete',
+  autoCompleted !== null && autoCompleted.goal?.phase === 'complete',
+  autoCompleted?.error ?? autoCompleted?.goal?.phase,
+)
+
+const prev = goals.get(agent)
+if (prev !== undefined && prev.phase !== 'complete') goals.clear(agent, { id: prev.id, revision: prev.revision })
+const blockGoal = goals.create(agent, { objective: '自动轮报阻塞' })
+let blockedOk = null
+try {
+  blockedOk = await tools.get('update_goal').execute(
+    { goal_id: blockGoal.id, revision: blockGoal.revision, action: 'blocked', blocked_reason: '外部依赖缺失' },
+    exec,
+  )
+} catch (error) {
+  blockedOk = { error: String(error?.message ?? error) }
+}
+check(
+  '自动轮里可以 blocked',
+  blockedOk !== null && blockedOk.goal?.phase === 'blocked',
+  blockedOk?.error ?? blockedOk?.goal?.phase,
+)
+
 // ── 命令面 / 提示面 / 驱动面 ────────────────────────────────────────────────
 
 check('注册了 /goal 命令', root.get('commands').registered.has('goal'))
