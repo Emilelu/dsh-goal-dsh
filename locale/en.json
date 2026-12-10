@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Goal (Persistent Objective)",
+    "description": "Persisted same-session goals with get_goal / create_goal / update_goal, a /goal command and automatic continuation rounds."
+  }
+}

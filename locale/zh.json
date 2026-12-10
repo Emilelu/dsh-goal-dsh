@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "持久目标",
+    "description": "同一会话内的持久目标：get_goal / create_goal / update_goal 工具、/goal 命令，以及自动续跑轮次。"
+  }
+}

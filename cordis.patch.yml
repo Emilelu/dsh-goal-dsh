@@ -1,0 +1,20 @@
+# dsh-goal-dsh — bundle 层 patch 条目
+#
+# 这个文件由本包的 dsh.bundle.patch 声明，装成依赖后由宿主自动展开，
+# 所以**不要**再在 profile 的 cordis.patch.yml 里手写同一个 insert：
+# 那样会产生两行同 id 的条目，前一行还会因为 name 写错而解析不到模块。
+#
+# name 必须等于包名（package.json 的 name），否则 loader 找不到入口模块。
+#
+# 注意：本插件自带 @deepseek-ai/dsh-goal 域服务，宿主那行 id: goal 必须在
+# profile 层关掉（一个 patch 条目只能有一个动词，disabled 与 insert 不能合并）。
+
+- insert:
+    - id: dsh-goal-dsh
+      name: "@local/dsh-goal-dsh"
+      config:
+        defaultMaxGoalRounds: 256
+        blockedAfterConsecutiveRounds: 3
+        registerCommand: true
+        slashFallback: true
+        trace: true
