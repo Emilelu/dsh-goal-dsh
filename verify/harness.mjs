@@ -382,6 +382,16 @@ check(
   blockedOk?.error ?? blockedOk?.goal?.phase,
 )
 
+// ── 顶栏徽标：目标变化写进会话标题 ─────────────────────────────────────────
+
+const leftover = goals.get(agent)
+if (leftover !== undefined && leftover.phase !== 'complete') goals.clear(agent, { id: leftover.id, revision: leftover.revision })
+const badgeGoal = goals.create(agent, { objective: '徽标测试目标' })
+const titles = session.snapshotEvents().filter((e) => e.type === 'session/title')
+const lastTitle = titles.at(-1)?.data?.title ?? ''
+check('目标创建后写进会话标题', lastTitle.startsWith('🎯') && lastTitle.includes('徽标测试目标'), lastTitle)
+goals.clear(agent, { id: badgeGoal.id, revision: badgeGoal.revision })
+
 // ── 命令面 / 提示面 / 驱动面 ────────────────────────────────────────────────
 
 check('注册了 /goal 命令', root.get('commands').registered.has('goal'))

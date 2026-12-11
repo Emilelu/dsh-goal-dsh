@@ -49,6 +49,8 @@ export const Config = Schema.object({
   slashFallback: Schema.boolean().default(true),
   // 会话被异常中断（turn/end reason=interrupted）后，重新打开时自动补一句「继续」
   autoResume: Schema.boolean().default(true),
+  // 顶栏目标徽标：把当前目标写进会话标题（PC 端是输入框上方的吸顶横幅，手机用标题栏等价）
+  titleBadge: Schema.boolean().default(true),
   // 验收探针：默认跟随 DSH_GOAL_TRACE 环境变量（=1 打开）。
   // 不需要时把 `trace: false` 写进 patch 即可彻底静音；硬编码可调参数是红线，所以它必须可配。
   trace: Schema.boolean().default(process.env.DSH_GOAL_TRACE === '1'),
@@ -351,6 +353,7 @@ function resolveConfig(raw) {
     registerCommand: config.registerCommand ?? true,
     slashFallback: config.slashFallback ?? true,
     autoResume: config.autoResume ?? true,
+    titleBadge: config.titleBadge ?? true,
     trace: config.trace ?? false,
   }
 }
@@ -732,6 +735,41 @@ function queuedHumanMessages(agent) {
 
 // ── 续跑驱动 ────────────────────────────────────────────────────────────────
 
+// ── 顶栏目标徽标（等同 PC 端输入框上方的吸顶横幅） ──────────────────────────
+
+const TITLE_MAX = 24
+
+/**
+ * 把当前目标写进会话标题，让手机顶部标题栏常驻显示它。
+ *
+ * PC 端 Web 客户端在输入框上方渲染一个 goal 横幅；安卓是原生 Compose，加不了那个
+ * 横幅，但标题栏位置等价：聊天页顶部显示的就是会话标题。这里用 session/title
+ * 事件（与标题服务同一个事件），不碰 UI。
+ */
+function updateTitleBadge(agent, change) {
+  try {
+    const goal = change.goal
+    if (goal === undefined || goal === null) return
+    const mark = change.operation === 'complete'
+      ? '✅'
+      : change.operation === 'block'
+        ? '⛔'
+        : change.operation === 'pause'
+          ? '⏸'
+          : '🎯'
+    const objective = typeof goal.objective === 'string' ? goal.objective : ''
+    const clipped = objective.length > TITLE_MAX ? `${objective.slice(0, TITLE_MAX)}…` : objective
+    agent.session.append('session/title', {
+      title: `${mark} ${clipped}`.trim(),
+      messageSeqs: [],
+      source: { kind: 'plugin', plugin: name },
+    })
+  } catch (error) {
+    // 标题只是显示，失败不能影响目标本身。
+    ctx.logger?.warn?.(`title badge failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 function installDriver(ctx, config, goals) {
   ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
     if (signal?.aborted) return
@@ -771,6 +809,7 @@ function installDriver(ctx, config, goals) {
   // 有 goal/changed 就跟着写一行日志并保证会话可持久：这样 /goal 的变更在重启后
   // 不是靠内存里的状态活着。sessions 缺席时静默跳过（可选服务用 ctx.get）。
   ctx.on('goal/changed', ({ agent, change }) => {
+    if (config.titleBadge) updateTitleBadge(agent, change)
     ctx.logger.info(`goal: ${change.operation} ${change.ref.id}@${change.ref.revision} (agent ${agent.id})`)
     const sessions = ctx.get('sessions')
     if (sessions === undefined) return
