@@ -636,7 +636,7 @@ function installAutoResume(ctx, config) {
       if (interrupted === null || userAfter) return
       agent.followup(createUserMessage({
         content: [{ type: 'text', text: RESUME_PROMPT }],
-        source: { kind: 'plugin', plugin: name },
+        source: { kind: 'user' },
       }))
       ctx.logger?.info?.(`auto-resume: interrupted turn at seq ${interrupted.seq} (agent ${agent.id})`)
     } catch (error) {
@@ -762,7 +762,7 @@ function updateTitleBadge(agent, change) {
     agent.session.append('session/title', {
       title: `${mark} ${clipped}`.trim(),
       messageSeqs: [],
-      source: { kind: 'plugin', plugin: name },
+      source: { kind: 'user' },
     })
   } catch (error) {
     // 标题只是显示，失败不能影响目标本身。
