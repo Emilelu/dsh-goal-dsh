@@ -2,3 +2,7 @@ node_modules/
 .cache/
 *.log
 .DS_Store
+
+# 本地备份
+*.bak
+*.bak-*
